@@ -544,11 +544,17 @@ fn typed_failures_preserve_session_cost_and_usage() {
         "\n"
     );
     let fixture = Fixture::native(api_records, "exit 1");
-    let err = run(&fixture.request(Harness::Claude, "p"), &mut NoopObserver).unwrap_err();
+    let mut api_observer = RecordingObserver::default();
+    let err = run(&fixture.request(Harness::Claude, "p"), &mut api_observer).unwrap_err();
     assert_eq!(err.code, ErrorCode::ModelFailed);
     assert_eq!(err.session_id(), Some("sess-auth"));
     assert_eq!(err.session_cost_usd(), Some(0.0));
     assert!(!err.message.contains("secret"));
+    for event in &mut api_observer.events {
+        redact_event(event);
+        let serialized = serde_json::to_string(event).unwrap();
+        assert!(!serialized.contains("secret"), "{serialized}");
+    }
 
     // Codex rate_limit_error -> model_failed with surviving session_id
     let codex_rate = concat!(

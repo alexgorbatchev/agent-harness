@@ -500,6 +500,10 @@ impl Observer for NoopObserver {}
 pub fn redact_event(event: &mut ParsedEvent) {
     if let Some(result) = &mut event.data.result {
         result.error_message.clear();
+        if result.is_error {
+            result.text.clear();
+            result.has_text = false;
+        }
     }
     if event.event_type == "error" {
         event.data.content = Some("Harness reported an error".into());
