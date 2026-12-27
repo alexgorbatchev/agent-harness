@@ -1,0 +1,21 @@
+[package]
+name = "agent-harness"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Shared Rust library for running Claude Code, Codex, and Antigravity coding harnesses"
+
+[dependencies]
+agent-parser = { git = "https://github.com/alexgorbatchev/agent-parser.git", rev = "c9f116d199b3cf569722216de08887af6d326f66" }
+jsonschema = { version = "0.67", default-features = false, features = ["arbitrary-precision"] }
+process-wrap = { version = "11", default-features = false, features = ["tokio1", "job-object", "process-group"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "signal", "time"] }
+toml = "1"
+url = "2"
+which = "8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
