@@ -6,8 +6,8 @@ pub use process::{
     LiveProcess, LiveReply, ProcessHooks, SpawnGuard,
 };
 pub use protocol::{
-    ContentBlock, Delivery, FrameOutcome, ModelInfo, ProtocolState, SessionSnapshot, SessionStatus,
-    handshake, interrupt_turn, respond_request, send_message,
+    ContentBlock, Delivery, FrameOutcome, LiveEvent, ModelInfo, ProtocolState, SessionSnapshot,
+    SessionStatus, handshake, interrupt_turn, respond_request, send_message,
 };
 
 use crate::types::Harness;

@@ -89,13 +89,39 @@ pub struct SessionSnapshot {
     pub capabilities: Vec<String>,
 }
 
+/// Normalized event extracted from a live harness protocol frame.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LiveEvent {
+    TextDelta {
+        delta: String,
+    },
+    AssistantMessage {
+        text: String,
+    },
+    TurnStarted {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+    },
+    TurnCompleted {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<f64>,
+        is_error: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+}
+
 /// Side-effect summary produced by feeding one raw native frame into `ProtocolState`.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FrameOutcome {
     pub previous_session_id: Option<String>,
     pub current_session_id: Option<String>,
     pub request_cancelled: bool,
     pub new_requests: Vec<(Value, String)>,
+    pub events: Vec<LiveEvent>,
 }
 
 /// Stateful protocol tracker shared across Claude `stream-json`, Codex `app-server`, and Agy ACP.
@@ -229,10 +255,55 @@ impl ProtocolState {
                 .filter_map(|value| value.as_str().map(str::to_owned))
                 .collect();
         }
-        if kind == "result" && !self.state_events {
-            self.status = SessionStatus::Idle;
-            self.turn_id.clear();
-            self.active = false;
+        if kind == "stream_event"
+            && frame["event"]["delta"]["type"] == "text_delta"
+            && let Some(delta) = frame["event"]["delta"]["text"].as_str()
+            && !delta.is_empty()
+        {
+            outcome.events.push(LiveEvent::TextDelta {
+                delta: delta.to_owned(),
+            });
+        }
+        if kind == "assistant"
+            && let Some(blocks) = frame["message"]["content"].as_array()
+        {
+            let text: String = blocks
+                .iter()
+                .filter(|block| block["type"] == "text")
+                .filter_map(|block| block["text"].as_str())
+                .collect();
+            if !text.is_empty() {
+                outcome.events.push(LiveEvent::AssistantMessage { text });
+            }
+        }
+        if kind == "result" {
+            if !self.state_events {
+                self.status = SessionStatus::Idle;
+                self.turn_id.clear();
+                self.active = false;
+            }
+            let is_error = frame["is_error"] == true;
+            let text = (!is_error)
+                .then(|| frame["result"].as_str().map(str::to_owned))
+                .flatten();
+            let error = if is_error {
+                let message = frame["result"]
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Native Claude turn failed")
+                    .to_owned();
+                self.status = SessionStatus::Error;
+                self.error = message.clone();
+                Some(message)
+            } else {
+                None
+            };
+            outcome.events.push(LiveEvent::TurnCompleted {
+                text,
+                cost_usd: frame["total_cost_usd"].as_f64(),
+                is_error,
+                error,
+            });
         }
         if kind == "system"
             && frame["subtype"] == "session_state_changed"
@@ -251,13 +322,6 @@ impl ProtocolState {
                     self.status = parsed;
                 }
             }
-        }
-        if kind == "result" && frame["is_error"] == true {
-            self.status = SessionStatus::Error;
-            self.error = frame["result"]
-                .as_str()
-                .unwrap_or("Native Claude turn failed")
-                .to_owned();
         }
     }
 
@@ -284,19 +348,50 @@ impl ProtocolState {
             self.status = SessionStatus::Running;
             self.error.clear();
             self.active = true;
+            outcome.events.push(LiveEvent::TurnStarted {
+                turn_id: (!self.turn_id.is_empty()).then(|| self.turn_id.clone()),
+            });
+        }
+        if method == "item/agentMessage/delta"
+            && let Some(delta) = frame["params"]["delta"].as_str()
+            && !delta.is_empty()
+        {
+            outcome.events.push(LiveEvent::TextDelta {
+                delta: delta.to_owned(),
+            });
+        }
+        if method == "item/completed"
+            && frame["params"]["item"]["type"] == "agentMessage"
+            && let Some(text) = frame["params"]["item"]["text"].as_str()
+            && !text.is_empty()
+        {
+            outcome.events.push(LiveEvent::AssistantMessage {
+                text: text.to_owned(),
+            });
         }
         if method == "turn/completed" {
             self.status = SessionStatus::Idle;
             self.turn_id.clear();
             self.active = false;
-            if frame["params"]["turn"]["status"] == "failed" {
-                self.status = SessionStatus::Error;
-                self.error = frame["params"]["turn"]["error"]["message"]
+            let is_error = frame["params"]["turn"]["status"] == "failed";
+            let error = if is_error {
+                let message = frame["params"]["turn"]["error"]["message"]
                     .as_str()
                     .filter(|message| !message.is_empty())
                     .unwrap_or("Native Codex turn failed")
                     .to_owned();
-            }
+                self.status = SessionStatus::Error;
+                self.error = message.clone();
+                Some(message)
+            } else {
+                None
+            };
+            outcome.events.push(LiveEvent::TurnCompleted {
+                text: None,
+                cost_usd: None,
+                is_error,
+                error,
+            });
         }
     }
 
@@ -310,6 +405,15 @@ impl ProtocolState {
                 outcome.new_requests.push((id, method.to_owned()));
             }
         }
+        if method == "session/update"
+            && frame["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+            && let Some(delta) = frame["params"]["update"]["content"]["text"].as_str()
+            && !delta.is_empty()
+        {
+            outcome.events.push(LiveEvent::TextDelta {
+                delta: delta.to_owned(),
+            });
+        }
         if method.is_empty()
             && let Some(expected_key) = self.acp_prompt_request_key.as_deref()
             && let Ok(key) = request_key(&frame["id"])
@@ -317,16 +421,26 @@ impl ProtocolState {
         {
             self.acp_prompt_request_key = None;
             self.active = false;
-            if frame["error"].is_null() {
-                self.status = SessionStatus::Idle;
-            } else {
-                self.status = SessionStatus::Error;
-                self.error = frame["error"]["message"]
+            let is_error = !frame["error"].is_null();
+            let error = if is_error {
+                let message = frame["error"]["message"]
                     .as_str()
                     .filter(|message| !message.is_empty())
                     .unwrap_or("Native Antigravity turn failed")
                     .to_owned();
-            }
+                self.status = SessionStatus::Error;
+                self.error = message.clone();
+                Some(message)
+            } else {
+                self.status = SessionStatus::Idle;
+                None
+            };
+            outcome.events.push(LiveEvent::TurnCompleted {
+                text: None,
+                cost_usd: None,
+                is_error,
+                error,
+            });
         }
     }
 }

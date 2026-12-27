@@ -343,8 +343,77 @@ async fn covers_live_error_states_resumes_cancellations_and_unexpected_exit() {
     }));
     assert!(cancel_out.request_cancelled);
     assert!(claude_state.pending_requests.is_empty());
-    claude_state.apply_frame(&json!({ "type": "result", "is_error": false, "result": "ok" }));
+    let delta_out = claude_state.apply_frame(&json!({
+        "type": "stream_event",
+        "event": { "delta": { "type": "text_delta", "text": "hello " } }
+    }));
+    assert_eq!(
+        delta_out.events,
+        vec![agent_harness::live::LiveEvent::TextDelta {
+            delta: "hello ".into()
+        }]
+    );
+    let msg_out = claude_state.apply_frame(&json!({
+        "type": "assistant",
+        "message": { "content": [{ "type": "text", "text": "hello world" }] }
+    }));
+    assert_eq!(
+        msg_out.events,
+        vec![agent_harness::live::LiveEvent::AssistantMessage {
+            text: "hello world".into()
+        }]
+    );
+    let res_out = claude_state.apply_frame(&json!({
+        "type": "result",
+        "is_error": false,
+        "result": "ok",
+        "total_cost_usd": 0.12
+    }));
+    assert_eq!(
+        res_out.events,
+        vec![agent_harness::live::LiveEvent::TurnCompleted {
+            text: Some("ok".into()),
+            cost_usd: Some(0.12),
+            is_error: false,
+            error: None,
+        }]
+    );
     assert_eq!(claude_state.status, SessionStatus::Idle);
+
+    let mut codex_state = agent_harness::live::ProtocolState::new(Harness::Codex, "", "");
+    let codex_delta = codex_state.apply_frame(&json!({
+        "method": "item/agentMessage/delta",
+        "params": { "delta": "chunk" }
+    }));
+    assert_eq!(
+        codex_delta.events,
+        vec![agent_harness::live::LiveEvent::TextDelta {
+            delta: "chunk".into()
+        }]
+    );
+    let codex_msg = codex_state.apply_frame(&json!({
+        "method": "item/completed",
+        "params": { "item": { "type": "agentMessage", "text": "done" } }
+    }));
+    assert_eq!(
+        codex_msg.events,
+        vec![agent_harness::live::LiveEvent::AssistantMessage {
+            text: "done".into()
+        }]
+    );
+
+    let mut agy_state = agent_harness::live::ProtocolState::new(Harness::Agy, "", "");
+    let agy_delta = agy_state.apply_frame(&json!({
+        "method": "session/update",
+        "params": { "update": { "sessionUpdate": "agent_message_chunk", "content": { "text": "agy-hi" } } }
+    }));
+    assert_eq!(
+        agy_delta.events,
+        vec![agent_harness::live::LiveEvent::TextDelta {
+            delta: "agy-hi".into()
+        }]
+    );
+
     claude_state.status = SessionStatus::Closed;
     claude_state.apply_frame(
         &json!({ "type": "system", "subtype": "session_state_changed", "state": "running" }),
