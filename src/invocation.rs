@@ -119,7 +119,7 @@ fn validate_budget(harness: Harness, budget: Option<f64>) -> Result<(), HarnessE
     Ok(())
 }
 
-fn format_budget_usd(usd: f64) -> String {
+pub(crate) fn format_budget_usd(usd: f64) -> String {
     let formatted = format!("{usd}");
     if !formatted.contains(['e', 'E']) {
         return formatted;
@@ -168,7 +168,7 @@ fn stage_file(
     Ok(path.into_os_string())
 }
 
-fn stage_settings(
+pub(crate) fn stage_settings(
     harness: Harness,
     config: Map<String, Value>,
     workspace: &Path,
@@ -410,7 +410,7 @@ fn codex(
     Ok(args)
 }
 
-fn push_override(
+pub(crate) fn push_override(
     args: &mut Vec<OsString>,
     key: &str,
     value: toml::Value,

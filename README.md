@@ -2,7 +2,8 @@
 
 # What It Does
 
-- **Unified harness invocation**: Runs fresh one-shot requests or persistent, resumable sessions across `claude`, `codex`, and `agy`.
+- **Unified harness invocation**: Runs fresh one-shot requests, persistent resumable sessions, or long-lived two-way interactive sessions across `claude`, `codex`, and `agy`.
+- **Live two-way session runtime**: Exposes `live::LiveSession`, `live::LiveProcess`, and `live::discover_models` for bidirectional prompts, mid-turn steering, approval/dialog responses, interrupts, and process-group teardown.
 - **Capability reporting**: Exposes each harness's supported options (resume, dollar budgets, session cost, effort levels, thinking controls) so callers can validate features before launch.
 - **Schema and config validation**: Validates JSON input/output schemas locally (no network `$ref` fetches) and checks Claude and Antigravity JSON overlays against bundled native settings schemas before spawning a process.
 - **Process-tree ownership**: Isolates spawned harnesses in a process group (or Windows Job Object), interrupts gracefully on timeout so harnesses can flush cost and usage, and terminates surviving descendants.
