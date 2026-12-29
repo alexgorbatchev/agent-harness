@@ -35,6 +35,7 @@ pub fn build(
     }
     validate_session(&request.session)?;
     validate_budget(request.harness, request.max_budget_usd)?;
+    validate_agent(request.harness, request.agent.as_deref())?;
 
     let Ok(work_dir) = absolute(request.work_dir.as_deref().unwrap_or(Path::new("."))) else {
         return Err(HarnessError::invalid_request(
@@ -115,6 +116,21 @@ fn validate_budget(harness: Harness, budget: Option<f64>) -> Result<(), HarnessE
             Harness::Agy => "Antigravity does not support --max-budget-usd",
             Harness::Claude => unreachable!("Claude supports max_budget_usd"),
         }));
+    }
+    Ok(())
+}
+
+fn validate_agent(harness: Harness, agent: Option<&str>) -> Result<(), HarnessError> {
+    let Some(agent) = agent else {
+        return Ok(());
+    };
+    if agent.trim().is_empty() || agent.starts_with('-') {
+        return Err(HarnessError::invalid_request(
+            "--agent must be non-empty and must not start with '-'",
+        ));
+    }
+    if !harness.capabilities().agent {
+        return Err(HarnessError::unsupported("Codex does not support --agent"));
     }
     Ok(())
 }
@@ -221,6 +237,12 @@ fn push_model(args: &mut Vec<OsString>, request: &RunRequest) {
     }
 }
 
+fn push_agent(args: &mut Vec<OsString>, request: &RunRequest) {
+    if let Some(agent) = &request.agent {
+        args.extend(["--agent".into(), agent.into()]);
+    }
+}
+
 fn claude(
     request: &RunRequest,
     schema: Option<&str>,
@@ -250,6 +272,7 @@ fn claude(
         args.extend(["--safe-mode".into(), "--setting-sources".into(), "".into()]);
     }
     push_model(&mut args, request);
+    push_agent(&mut args, request);
     if let Some(effort) = &request.effort {
         if !Harness::Claude
             .capabilities()
@@ -448,10 +471,13 @@ fn agy(
         args.extend(["--resume".into(), id.into()]);
     }
     if request.config_mode == ConfigMode::Clean {
-        args.extend(["--mode".into(), "default".into()]);
+        // `--mode` has no value for the default mode, and leaving the mode unset
+        // starts in auto, which edits files without asking.
+        config.insert("agentMode".into(), json!(""));
         config.insert("disableSlashCommands".into(), json!(true));
     }
     push_model(&mut args, request);
+    push_agent(&mut args, request);
     let effort = request.effort.as_deref();
     if effort.is_some_and(|value| !Harness::Agy.capabilities().effort_levels.contains(&value)) {
         return Err(HarnessError::unsupported(

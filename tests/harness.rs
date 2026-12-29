@@ -280,6 +280,53 @@ fn budget_cap_supported_on_claude_and_rejected_elsewhere() {
 }
 
 #[test]
+fn named_agent_supported_on_claude_and_antigravity() {
+    for (harness, records) in [(Harness::Claude, CLAUDE), (Harness::Agy, AGY)] {
+        let fixture = Fixture::native(records, "exit 0");
+        let mut req = fixture.request(harness, "p");
+        run(&req, &mut NoopObserver).unwrap();
+        assert!(!fixture.read("args").contains("--agent"));
+
+        req.agent = Some("trip-planner".into());
+        run(&req, &mut NoopObserver).unwrap();
+        assert!(fixture.read("args").contains("--agent\ntrip-planner\n"));
+
+        for bad in ["", " ", "--dangerous"] {
+            req.agent = Some(bad.into());
+            assert_eq!(
+                run(&req, &mut NoopObserver).unwrap_err().code,
+                ErrorCode::InvalidRequest
+            );
+        }
+    }
+
+    let fixture = Fixture::native(CODEX, "exit 0");
+    let mut req = fixture.request(Harness::Codex, "p");
+    req.agent = Some("trip-planner".into());
+    assert_eq!(
+        run(&req, &mut NoopObserver).unwrap_err().code,
+        ErrorCode::UnsupportedOption
+    );
+}
+
+#[test]
+fn clean_antigravity_run_starts_in_the_default_agent_mode() {
+    let fixture = Fixture::native(AGY, "exit 0");
+    let overlay = fixture.dir.path().join("overlay.json");
+    fs::write(&overlay, r#"{"agentMode":"auto"}"#).unwrap();
+    let mut req = fixture.request(Harness::Agy, "p");
+    req.config_mode = ConfigMode::Clean;
+    req.config_file = Some(overlay);
+    run(&req, &mut NoopObserver).unwrap();
+
+    let settings: serde_json::Value =
+        serde_json::from_str(&fixture.read("staged-settings")).unwrap();
+    assert_eq!(settings["agentMode"], "");
+    assert_eq!(settings["disableSlashCommands"], true);
+    assert!(!fixture.read("args").contains("--mode"));
+}
+
+#[test]
 fn schema_validation_and_configuration_precedence() {
     let fixture = Fixture::native(&CODEX.replace("answer\\n", "9007199254740993"), "exit 0");
     let schema_file = fixture.dir.path().join("int schema.json");
@@ -345,7 +392,10 @@ fn schema_validation_and_configuration_precedence() {
             }
         }
         run(&req, &mut NoopObserver).unwrap();
-        assert_eq!(Path::new(fixture.read("cwd").trim()), work);
+        assert_eq!(
+            Path::new(fixture.read("cwd").trim()),
+            work.canonicalize().unwrap()
+        );
         assert_eq!(
             Path::new(fixture.read("homes").lines().nth(home_idx).unwrap()),
             home

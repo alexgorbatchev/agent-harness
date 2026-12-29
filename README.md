@@ -4,7 +4,7 @@
 
 - **Unified harness invocation**: Runs fresh one-shot requests, persistent resumable sessions, or long-lived two-way interactive sessions across `claude`, `codex`, and `agy`.
 - **Live two-way session runtime**: Exposes `live::LiveSession`, `live::LiveProcess`, and `live::discover_models` for bidirectional prompts, mid-turn steering, approval/dialog responses, interrupts, and process-group teardown.
-- **Capability reporting**: Exposes each harness's supported options (resume, dollar budgets, session cost, effort levels, thinking controls) so callers can validate features before launch.
+- **Capability reporting**: Exposes each harness's supported options (resume, named agents, dollar budgets, session cost, effort levels, thinking controls) so callers can validate features before launch.
 - **Schema and config validation**: Validates JSON input/output schemas locally (no network `$ref` fetches) and checks Claude and Antigravity JSON overlays against bundled native settings schemas before spawning a process.
 - **Process-tree ownership**: Isolates spawned harnesses in a process group (or Windows Job Object), interrupts gracefully on timeout so harnesses can flush cost and usage, and terminates surviving descendants.
 - **Typed failures with surviving metadata**: Classifies budget exhaustion, model/API errors, timeouts, cancellations, and invalid outputs while retaining observed session ID, model, token usage, and session cost.
@@ -20,10 +20,11 @@
 # How it Really Works
 
 - Authentication belongs entirely to the installed harness. `agent-harness` never reads, copies, or logs credential stores and sends native stderr to null so secrets cannot leak into caller diagnostics.
-- Clean mode suppresses personal and project customizations while keeping native authentication and administrator policy: `--safe-mode --setting-sources ""` on Claude, `--ignore-user-config --ignore-rules` plus untrusted project overrides on Codex, and `--mode default` with slash commands disabled on Antigravity.
+- Clean mode suppresses personal and project customizations while keeping native authentication and administrator policy: `--safe-mode --setting-sources ""` on Claude, `--ignore-user-config --ignore-rules` plus untrusted project overrides on Codex, and default agent mode (file edits need permission) with slash commands disabled on Antigravity.
 - Disposable settings and output-schema files are written into a private OS temporary directory per run and removed before returning success or error.
 - On timeout, Unix targets send `SIGINT` to the harness and keep draining stdout for up to `interrupt_grace` (default 5 seconds) so the harness can emit a final cost/usage record before `SIGKILL` terminates the process group.
 - Budget caps (`max_budget_usd`) are enforced natively on Claude (`--max-budget-usd`) and fail before launch with `ErrorCode::UnsupportedOption` on Codex and Antigravity.
+- `agent` runs the request as a named native agent definition through `--agent` on Claude and Antigravity, and fails before launch with `ErrorCode::UnsupportedOption` on Codex. The harness resolves the name from its own agent directories.
 - `run()` creates a single-threaded Tokio runtime per call; callers already running on Tokio should use `run_async()`.
 
 # Prerequisites
@@ -76,6 +77,7 @@ println!("{:?} ({:?})", outcome.output, outcome.session_id);
 | `home_dir` | `Option<PathBuf>` | `None` | Alternate harness home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or `HOME`) |
 | `session` | `SessionMode` | `SessionMode::Fresh` | Ephemeral request or persistent/resumed session |
 | `max_budget_usd` | `Option<f64>` | `None` | Per-call USD spending limit (Claude only) |
+| `agent` | `Option<String>` | `None` | Named native agent to run as (Claude and Antigravity) |
 | `timeout` | `Duration` | `5m` | Execution deadline before graceful interrupt and process-group kill |
 | `interrupt_grace` | `Duration` | `5s` | Grace window after `SIGINT` before killing the process group |
 

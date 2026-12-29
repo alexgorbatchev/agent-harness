@@ -32,6 +32,8 @@ pub enum ThinkingOffSupport {
 pub struct Capabilities {
     pub resume: bool,
     pub max_budget_usd: bool,
+    /// Whether a run can be started as a named native agent.
+    pub agent: bool,
     pub cost_usd: bool,
     pub output_schema: bool,
     pub clean_mode: bool,
@@ -76,6 +78,7 @@ impl Harness {
             Self::Claude => Capabilities {
                 resume: true,
                 max_budget_usd: true,
+                agent: true,
                 cost_usd: true,
                 output_schema: true,
                 clean_mode: true,
@@ -85,6 +88,7 @@ impl Harness {
             Self::Codex => Capabilities {
                 resume: true,
                 max_budget_usd: false,
+                agent: false,
                 cost_usd: false,
                 output_schema: true,
                 clean_mode: true,
@@ -94,6 +98,7 @@ impl Harness {
             Self::Agy => Capabilities {
                 resume: true,
                 max_budget_usd: false,
+                agent: true,
                 cost_usd: false,
                 output_schema: true,
                 clean_mode: true,
@@ -189,6 +194,8 @@ pub struct RunRequest {
     pub interrupt_grace: Duration,
     pub session: SessionMode,
     pub max_budget_usd: Option<f64>,
+    /// Native agent definition to run as, by name (Claude and Antigravity).
+    pub agent: Option<String>,
 }
 
 impl RunRequest {
@@ -213,6 +220,7 @@ impl RunRequest {
             interrupt_grace: DEFAULT_INTERRUPT_GRACE,
             session: SessionMode::Fresh,
             max_budget_usd: None,
+            agent: None,
         }
     }
 }
